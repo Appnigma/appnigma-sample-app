@@ -11,7 +11,7 @@ import { route } from "../errors.js";
 import { platformSchema } from "../inputs.js";
 import { dismissImport, failedRowsOf, importProgressOf, releaseImport, reserveImport, runImport, stopImport } from "../jobs/csv-import.js";
 import { headerOf } from "../jobs/csv-rows.js";
-import { columnProblemOf, CRM_IMPORT_COLUMNS, importableObjectsOf, rowSenderFor } from "../jobs/import-records.js";
+import { columnProblemOf, CRM_IMPORT_COLUMNS, importableObjectsOf, importSenderFor } from "../jobs/import-records.js";
 import { requireSignedIn, signedInWorkspace } from "../session.js";
 import type { ImportChoice, ImportDestination, ImportOptions, ImportTarget } from "../types.js";
 import { connectionOf } from "./integrations.js";
@@ -115,7 +115,7 @@ importsRouter.post(
       await releaseImport(job);
       return refuse(response, 400, problem);
     }
-    void runImport(job, columns, rowSenderFor(appnigma, { endCustomerId, platform: entry.platform, target, columns }));
+    void runImport(job, columns, importSenderFor(appnigma, { endCustomerId, platform: entry.platform, target, columns }));
     response.status(201).json({ current: importProgressOf(endCustomerId) });
   }),
 );

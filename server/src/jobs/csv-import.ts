@@ -3,14 +3,15 @@ import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { IMPORT_CONCURRENCY, IMPORT_DIRECTORY, MAX_IMPORT_ROWS, RATE_SETTLE_MS, RUNNING_IMPORT_STATES } from "../constants/imports.js";
 import { errorAnswerOf } from "../errors.js";
-import type { FailedRowsFile, FailedRowsWriter, ImportJob, ImportProgress, NewImport, RefusedRow, RowReader, RowSender, SentRow } from "../types.js";
+import type { FailedRowsFile, FailedRowsWriter, ImportJob, ImportProgress, NewImport, NumberedRow, RowReader, RowsSender } from "../types.js";
 import { countRows, openFailedRows, withRows } from "./csv-rows.js";
 
-// The import job: an uploaded CSV's rows, each sent with one SDK call, a few
-// at a time. It counts the rows first, so the page can say how many are left,
-// then sends them as they are read from disk. A rate-limit answer holds every
-// sender off for as long as it says; any other refusal is written to a
-// failed-rows file and the next row goes on. Each workspace has one import at
+// The import job: an uploaded CSV's rows, sent through the SDK a few calls at
+// a time, CRM contacts up to a hundred to a call and everything else one. It
+// counts the rows first, so the page can say how many are left, then sends
+// them as they are read from disk. A rate-limit answer holds every sender off
+// for as long as it says; any other refusal is written to a failed-rows file
+// and the next row goes on. Each workspace has one import at
 // a time, kept in memory here: your product would keep it in its own
 // database and queue.
 
@@ -73,49 +74,63 @@ const pause = (milliseconds: number, signal: AbortSignal): Promise<void> =>
     signal.addEventListener("abort", end, { once: true });
   });
 
-// A rate-limit answer is not the row's fault: every sender holds off as long
-// as it said, then the row is sent again, as many times as it takes. Null
-// when the import was stopped before the row went.
-const sendUntilAnswered = async (job: ImportJob, sendRow: RowSender, cells: string[]): Promise<SentRow | RefusedRow | null> => {
-  while (!job.stop.signal.aborted) {
+// A rate-limit answer is not the rows' fault: every sender holds off as long
+// as it said, then the rows it named are sent again, as many times as it
+// takes. Each row that is answered is counted, or written to the failed rows.
+// Rows not yet sent when the import is stopped stay as left.
+const sendUntilAnswered = async (job: ImportJob, sender: RowsSender, rows: NumberedRow[], failures: FailedRowsWriter): Promise<void> => {
+  let pending = rows;
+  while (pending.length > 0 && !job.stop.signal.aborted) {
     const wait = job.pausedUntil - Date.now();
     if (wait > 0) await pause(wait, job.stop.signal);
-    if (job.stop.signal.aborted) return null;
-    const outcome = await sendRow(cells);
-    if (outcome.kind !== "wait") return outcome;
-    job.pausedUntil = Math.max(job.pausedUntil, Date.now() + outcome.milliseconds);
-  }
-  return null;
-};
-
-// One sender: takes the next row, sends it and records what came of it, until
-// the rows run out or the import is stopped. A call already made when it is
-// stopped is let finish, so every row sent is counted.
-const sendEach = async (job: ImportJob, nextRow: RowReader, sendRow: RowSender, failures: FailedRowsWriter): Promise<void> => {
-  while (!job.stop.signal.aborted) {
-    const row = await nextRow();
-    if (!row) return;
-    const outcome = await sendUntilAnswered(job, sendRow, row.cells);
-    if (outcome?.kind === "sent") job.sentRows += 1;
-    if (outcome?.kind === "refused") {
-      job.failedRows += 1;
-      await failures.add(row, outcome);
+    if (job.stop.signal.aborted) return;
+    const outcomes = await sender.send(pending.map((row) => row.cells));
+    const waiting: NumberedRow[] = [];
+    for (const [index, row] of pending.entries()) {
+      const outcome = outcomes[index] ?? { kind: "refused", code: "INTERNAL_ERROR", message: "The call answered without this row." };
+      if (outcome.kind === "wait") {
+        job.pausedUntil = Math.max(job.pausedUntil, Date.now() + outcome.milliseconds);
+        waiting.push(row);
+      } else if (outcome.kind === "sent") {
+        job.sentRows += 1;
+      } else {
+        job.failedRows += 1;
+        await failures.add(row, outcome);
+      }
     }
+    pending = waiting;
   }
 };
 
-const sendRows = async (job: ImportJob, columns: string[], sendRow: RowSender, concurrency: number): Promise<void> => {
+// One sender: takes the next rows, as many as go to one call, sends them and
+// records what came of each, until the rows run out or the import is
+// stopped. A call already made when it is stopped is let finish, so every
+// row sent is counted.
+const sendEach = async (job: ImportJob, nextRow: RowReader, sender: RowsSender, failures: FailedRowsWriter): Promise<void> => {
+  while (!job.stop.signal.aborted) {
+    const rows: NumberedRow[] = [];
+    while (rows.length < sender.batchSize()) {
+      const row = await nextRow();
+      if (!row) break;
+      rows.push(row);
+    }
+    if (rows.length === 0) return;
+    await sendUntilAnswered(job, sender, rows, failures);
+  }
+};
+
+const sendRows = async (job: ImportJob, columns: string[], sender: RowsSender, concurrency: number): Promise<void> => {
   const failures = await openFailedRows(job.failedRowsPath, columns);
   try {
     await withRows(job.uploadPath, async (nextRow) => {
-      await Promise.all(Array.from({ length: concurrency }, () => sendEach(job, nextRow, sendRow, failures)));
+      await Promise.all(Array.from({ length: concurrency }, () => sendEach(job, nextRow, sender, failures)));
     });
   } finally {
     await failures.close();
   }
 };
 
-const countAndSend = async (job: ImportJob, columns: string[], sendRow: RowSender, concurrency: number): Promise<void> => {
+const countAndSend = async (job: ImportJob, columns: string[], sender: RowsSender, concurrency: number): Promise<void> => {
   try {
     job.state = "counting";
     job.totalRows = await countRows(job.uploadPath, job.stop.signal);
@@ -130,7 +145,7 @@ const countAndSend = async (job: ImportJob, columns: string[], sendRow: RowSende
     }
     job.state = "sending";
     job.sendingStartedAt = Date.now();
-    await sendRows(job, columns, sendRow, concurrency);
+    await sendRows(job, columns, sender, concurrency);
     job.state = job.stop.signal.aborted ? "stopped" : "done";
   } finally {
     // The upload is only needed while its rows are read.
@@ -140,9 +155,9 @@ const countAndSend = async (job: ImportJob, columns: string[], sendRow: RowSende
 
 // Runs one import to its end. It never throws: a file that can't be read, or
 // anything else that stops it, is kept as the import's problem, in plain words.
-const runImport = async (job: ImportJob, columns: string[], sendRow: RowSender, concurrency = IMPORT_CONCURRENCY): Promise<void> => {
+const runImport = async (job: ImportJob, columns: string[], sender: RowsSender, concurrency = IMPORT_CONCURRENCY): Promise<void> => {
   try {
-    await countAndSend(job, columns, sendRow, concurrency);
+    await countAndSend(job, columns, sender, concurrency);
   } catch (error) {
     // Stopping ends the read part-way, which reads as an abort: that is the stop, not a failure.
     if (job.stop.signal.aborted) {

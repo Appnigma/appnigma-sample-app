@@ -333,6 +333,14 @@ type RowOutcome = SentRow | RefusedRow | { kind: "wait"; milliseconds: number };
 
 type RowSender = (cells: string[]) => Promise<RowOutcome>;
 
+// How an import's rows are sent: how many go to one call, and the call, which
+// answers each row it was given, in order. CRM contacts go many to a call;
+// everything else one.
+type RowsSender = {
+  batchSize: () => number;
+  send: (rows: string[][]) => Promise<RowOutcome[]>;
+};
+
 // A row as read from the file: its place after the header, and its cells in column order.
 type NumberedRow = { number: number; cells: string[] };
 
@@ -352,7 +360,7 @@ type FailedRowsFile = {
 // The SDK calls an import makes. The app's one client has them; so can anything standing in for it.
 type ImportClient = {
   crm: {
-    contacts: Pick<SdkClient["crm"]["contacts"], "create">;
+    contacts: Pick<SdkClient["crm"]["contacts"], "create" | "createMany">;
     companies: Pick<SdkClient["crm"]["companies"], "create">;
     deals: Pick<SdkClient["crm"]["deals"], "create">;
   };
@@ -444,6 +452,7 @@ export type {
   RowPlan,
   RowReader,
   RowSender,
+  RowsSender,
   SdkCallRecord,
   SentRow,
   TranscriptPart,

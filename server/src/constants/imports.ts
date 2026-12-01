@@ -3,9 +3,14 @@ import path from "node:path";
 import type { Options } from "csv-parse";
 import type { ImportState } from "../types.js";
 
-// How many rows are sent at once. Each row is one SDK call, so this is how
-// many calls an import has running at any moment.
+// How many SDK calls an import has running at any moment.
 const IMPORT_CONCURRENCY = 8;
+
+// CRM contacts go up to this many to one call, crm.contacts.createMany.
+const CONTACT_BATCH_SIZE = 100;
+
+// A row a createMany call ran out of time for was never sent: it goes again after this.
+const NOT_SENT_RETRY_MS = 1_000;
 
 const MAX_IMPORT_ROWS = 1_000_000;
 
@@ -52,6 +57,8 @@ const REFUSAL_EXCERPT_LENGTH = 300;
 const RESERVED_BODY_KEYS = ["__proto__", "constructor", "prototype"];
 
 export {
+  CONTACT_BATCH_SIZE,
+  NOT_SENT_RETRY_MS,
   CSV_READ_OPTIONS,
   ERROR_CODE_COLUMN,
   ERROR_MESSAGE_COLUMN,

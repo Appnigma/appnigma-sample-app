@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
-import { SdkInputError, SdkPlatformRefusedError, SdkRateLimitError } from "@appnigma/sdk";
-import type { CrmCompany, CrmContact, CrmContactInput, CrmDeal, PlatformRequestInput, PlatformRequestOutput } from "@appnigma/sdk";
+import { SdkInputError, SdkNotAvailableError, SdkPlatformRefusedError, SdkRateLimitError } from "@appnigma/sdk";
+import type { CrmCompany, CrmContact, CrmContactInput, CrmCreateManyResult, CrmDeal, PlatformRequestInput, PlatformRequestOutput } from "@appnigma/sdk";
 import { CsvError } from "csv-parse";
 import { dismissImport, failedRowsOf, importProgressOf, releaseImport, reserveImport, runImport, stopImport } from "../src/jobs/csv-import.js";
 import { headerOf, withRows } from "../src/jobs/csv-rows.js";
-import { columnProblemOf, rowSenderFor } from "../src/jobs/import-records.js";
-import type { ImportClient, ImportJob, ImportProgress, ImportTarget, RowSender } from "../src/types.js";
+import { columnProblemOf, importSenderFor, oneRowAtATime, rowSenderFor } from "../src/jobs/import-records.js";
+import type { ImportClient, ImportJob, ImportProgress, ImportTarget, RowsSender } from "../src/types.js";
 
 // The import job, with the SDK answered here instead of by Appnigma: every
 // call is made on the client below, and nothing leaves this machine.
@@ -57,6 +57,10 @@ const clientAnswering = (createContact: (record: CrmContactInput) => Promise<voi
         await createContact(input.record);
         return { record: contactOf(input.record) };
       },
+      // One contact at a time, as a CRM that can't take many at once would be sent them.
+      createMany: async () => {
+        throw new SdkNotAvailableError({ code: "DATA_TYPE_NOT_AVAILABLE", message: "This CRM can't take many contacts at once" });
+      },
     },
     companies: { create: async () => ({ record: company }) },
     deals: { create: async () => ({ record: deal }) },
@@ -77,16 +81,30 @@ const reserve = async (endCustomerId: string, target: ImportTarget = CONTACT_TAR
 };
 
 // Writes the file as an upload would and runs the import to its end.
-const importFile = async (endCustomerId: string, fileText: string, columns: string[], sendRow: RowSender, concurrency = 4): Promise<{ job: ImportJob; progress: ImportProgress }> => {
+const importFile = async (endCustomerId: string, fileText: string, columns: string[], sender: RowsSender, concurrency = 4): Promise<{ job: ImportJob; progress: ImportProgress }> => {
   const job = await reserve(endCustomerId);
   await writeFile(job.uploadPath, fileText);
-  await runImport(job, columns, sendRow, concurrency);
+  await runImport(job, columns, sender, concurrency);
   const progress = importProgressOf(endCustomerId);
   assert.ok(progress, "the import is gone");
   return { job, progress };
 };
 
-const senderFor = (client: ImportClient, endCustomerId: string, columns: string[] = CONTACT_COLUMNS, target: ImportTarget = CONTACT_TARGET): RowSender => rowSenderFor(client, { endCustomerId, platform: "hubspot", target, columns });
+const senderFor = (client: ImportClient, endCustomerId: string, columns: string[] = CONTACT_COLUMNS, target: ImportTarget = CONTACT_TARGET): RowsSender =>
+  oneRowAtATime(rowSenderFor(client, { endCustomerId, platform: "hubspot", target, columns }));
+
+// A client whose createMany answers each call with the function given, and counts the calls.
+const batchClientAnswering = (answerFor: (records: CrmContactInput[], call: number) => CrmCreateManyResult<CrmContact>[]): { client: ImportClient; calls: CrmContactInput[][] } => {
+  const calls: CrmContactInput[][] = [];
+  const client = clientAnswering(async () => undefined);
+  client.crm.contacts.createMany = async (input) => {
+    calls.push(input.records);
+    return { results: answerFor(input.records, calls.length) };
+  };
+  return { client, calls };
+};
+
+const batchSenderFor = (client: ImportClient, endCustomerId: string): RowsSender => importSenderFor(client, { endCustomerId, platform: "hubspot", target: CONTACT_TARGET, columns: CONTACT_COLUMNS });
 
 test("rows are handed over as the file is read, before its end has been parsed", async () => {
   const job = await reserve("Pieces");
@@ -337,4 +355,65 @@ test("the first row has to name fields the target takes, before anything is sent
   assert.equal(columnProblemOf(request, ["name", "ticket.subject"]), null);
   assert.match(columnProblemOf(request, ["ticket", "ticket.subject"]) ?? "", /"ticket" is a value and also holds other columns/);
   assert.match(columnProblemOf(request, ["__proto__.polluted"]) ?? "", /can't be a key/);
+});
+
+test("contacts go a hundred to a createMany call, each row counted on its own", async () => {
+  const { client, calls } = batchClientAnswering((records) => records.map((record) => ({ record: contactOf(record) })));
+
+  const { progress } = await importFile("Batched", csvOf([CONTACT_COLUMNS, ...contactRows(250)]), CONTACT_COLUMNS, batchSenderFor(client, "Batched"), 1);
+
+  assert.deepEqual(
+    calls.map((records) => records.length),
+    [100, 100, 50],
+  );
+  assert.equal(progress.sentRows, 250);
+  assert.equal(progress.failedRows, 0);
+});
+
+test("a contact the CRM refused goes to the failed rows, and the others in its call are sent", async () => {
+  const { client } = batchClientAnswering((records) =>
+    records.map((record) =>
+      record.emails?.[0]?.value === "person3@example.com"
+        ? { error: { code: "PLATFORM_REFUSED", message: "Email address person3@example.com is invalid", details: { written: false } } }
+        : { record: contactOf(record) },
+    ),
+  );
+
+  const { progress } = await importFile("BatchRefused", csvOf([CONTACT_COLUMNS, ...contactRows(10)]), CONTACT_COLUMNS, batchSenderFor(client, "BatchRefused"), 1);
+
+  assert.equal(progress.sentRows, 9);
+  assert.equal(progress.failedRows, 1);
+  const failed = failedRowsOf("BatchRefused");
+  assert.ok(failed);
+  const text = await readFile(failed.path, "utf8");
+  assert.match(text, /person3@example\.com,PLATFORM_REFUSED,Email address person3@example\.com is invalid/);
+});
+
+test("contacts a call was asked to slow down for are sent again after the wait", async () => {
+  const { client, calls } = batchClientAnswering((records, call) =>
+    records.map((record, index) =>
+      call === 1 && index % 2 === 0
+        ? { error: { code: "PLATFORM_RATE_LIMITED", message: "HubSpot asked us to slow down", details: { retryAfterSeconds: 0, written: false } } }
+        : { record: contactOf(record) },
+    ),
+  );
+
+  const { progress } = await importFile("BatchWait", csvOf([CONTACT_COLUMNS, ...contactRows(10)]), CONTACT_COLUMNS, batchSenderFor(client, "BatchWait"), 1);
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1]?.length, 5);
+  assert.equal(progress.sentRows, 10);
+  assert.equal(progress.failedRows, 0);
+});
+
+test("a CRM that can't take many contacts at once gets them one per call", async () => {
+  let creates = 0;
+  const client = clientAnswering(async () => {
+    creates += 1;
+  });
+
+  const { progress } = await importFile("NoBatches", csvOf([CONTACT_COLUMNS, ...contactRows(30)]), CONTACT_COLUMNS, batchSenderFor(client, "NoBatches"), 2);
+
+  assert.equal(creates, 30);
+  assert.equal(progress.sentRows, 30);
 });

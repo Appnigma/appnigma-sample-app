@@ -1,7 +1,9 @@
-import { SDK_OBJECTS, SdkError, SdkRateLimitError } from "@appnigma/sdk";
-import type { JsonObject, JsonValue, PlatformCoverage, PlatformRequestOutput, SdkObject } from "@appnigma/sdk";
+import { SDK_OBJECTS, SdkError, SdkNotAvailableError, SdkRateLimitError } from "@appnigma/sdk";
+import type { CrmContact, CrmCreateManyResult, JsonObject, JsonValue, PlatformCoverage, PlatformRequestOutput, SdkObject } from "@appnigma/sdk";
 import { z, ZodError } from "zod";
 import {
+  CONTACT_BATCH_SIZE,
+  NOT_SENT_RETRY_MS,
   PLATFORM_REFUSED_CODE,
   RATE_LIMIT_FALLBACK_WAIT_MS,
   REFUSAL_EXCERPT_LENGTH,
@@ -10,7 +12,7 @@ import {
   TOO_MANY_REQUESTS_STATUS,
 } from "../constants/imports.js";
 import { errorAnswerOf } from "../errors.js";
-import type { ImportClient, ImportTarget, RowOutcome, RowPlan, RowSender, SentRow } from "../types.js";
+import type { ImportClient, ImportTarget, RowOutcome, RowPlan, RowSender, RowsSender, SentRow } from "../types.js";
 
 // What one CSV row becomes, and the one SDK call that sends it. Each column
 // is a field of the object, by the field's own name; an empty cell leaves
@@ -169,10 +171,20 @@ const createRecord = async (appnigma: ImportClient, plan: RowPlan, object: SdkOb
   }
 };
 
+// What a call that failed as a whole comes to for its rows: a rate-limit
+// answer says how long to wait before sending them again, and any other
+// refusal is kept against each row, in plain words, while the import goes on.
+const failureOutcomeOf = (error: unknown): RowOutcome => {
+  if (error instanceof SdkRateLimitError) return { kind: "wait", milliseconds: error.retryAfterSeconds === null ? RATE_LIMIT_FALLBACK_WAIT_MS : error.retryAfterSeconds * 1000 };
+  const { message, log } = errorAnswerOf(error);
+  // The SDK's refusals are the row's; anything else is this app's own and goes to the log too.
+  if (log && !(error instanceof SdkError)) console.error(log);
+  const code = error instanceof SdkError ? error.code : error instanceof ZodError ? "INVALID_INPUT" : "INTERNAL_ERROR";
+  return { kind: "refused", code, message };
+};
+
 // Sends one row with one SDK call: crm.<object>.create on a CRM, a POST with
-// request() anywhere else. Each row is its own boundary: a rate-limit answer
-// says how long to wait before sending it again, and any other refusal is
-// kept against the row, in plain words, while the import goes on.
+// request() anywhere else. Each row is its own boundary.
 const rowSenderFor =
   (appnigma: ImportClient, plan: RowPlan): RowSender =>
   async (cells) => {
@@ -186,13 +198,71 @@ const rowSenderFor =
       await createRecord(appnigma, plan, target.object, fields);
       return SENT;
     } catch (error) {
-      if (error instanceof SdkRateLimitError) return { kind: "wait", milliseconds: error.retryAfterSeconds === null ? RATE_LIMIT_FALLBACK_WAIT_MS : error.retryAfterSeconds * 1000 };
-      const { message, log } = errorAnswerOf(error);
-      // The SDK's refusals are the row's; anything else is this app's own and goes to the log too.
-      if (log && !(error instanceof SdkError)) console.error(log);
-      const code = error instanceof SdkError ? error.code : error instanceof ZodError ? "INVALID_INPUT" : "INTERNAL_ERROR";
-      return { kind: "refused", code, message };
+      return failureOutcomeOf(error);
     }
   };
 
-export { columnProblemOf, CRM_IMPORT_COLUMNS, importableObjectsOf, rowSenderFor };
+// Each row on its own call, one after another.
+const oneRowAtATime = (sendRow: RowSender): RowsSender => ({
+  batchSize: () => 1,
+  send: async (rows) => {
+    const outcomes: RowOutcome[] = [];
+    for (const cells of rows) outcomes.push(await sendRow(cells));
+    return outcomes;
+  },
+});
+
+// What createMany answered for one row: made, asked to wait, never sent for
+// lack of time (sent again shortly), or refused for its own reason.
+const contactOutcomeOf = (result: CrmCreateManyResult<CrmContact> | undefined): RowOutcome => {
+  if (!result) return { kind: "refused", code: "INTERNAL_ERROR", message: "The call answered without this row." };
+  if ("record" in result) return SENT;
+  const { code, message, details } = result.error;
+  if (code === "PLATFORM_RATE_LIMITED") {
+    const seconds = details.retryAfterSeconds;
+    return { kind: "wait", milliseconds: typeof seconds === "number" ? seconds * 1000 : RATE_LIMIT_FALLBACK_WAIT_MS };
+  }
+  if (details.written === false && code === "TIMED_OUT") return { kind: "wait", milliseconds: NOT_SENT_RETRY_MS };
+  return { kind: "refused", code, message };
+};
+
+// CRM contacts go up to CONTACT_BATCH_SIZE to one createMany call, each row
+// answered on its own. A row that isn't a contact is refused before the call;
+// the rest still go. A CRM that can't take many at once says so, and from
+// then on this import sends one contact per call.
+const contactsInBatches = (appnigma: ImportClient, plan: RowPlan, sendRow: RowSender): RowsSender => {
+  let batching = true;
+  const single = oneRowAtATime(sendRow);
+  return {
+    batchSize: () => (batching ? CONTACT_BATCH_SIZE : 1),
+    send: async (rows) => {
+      if (!batching) return single.send(rows);
+      const parsed = rows.map((cells) => contactFields.safeParse(fieldsOf(plan.columns, cells)));
+      const records = parsed.flatMap((result) => (result.success ? [result.data] : []));
+      const refusedFirst = parsed.map((result): RowOutcome | null => (result.success ? null : failureOutcomeOf(result.error)));
+      if (records.length === 0) return refusedFirst.map((outcome) => outcome ?? SENT);
+      let answered: RowOutcome[];
+      try {
+        const { results } = await appnigma.crm.contacts.createMany({ endCustomerId: plan.endCustomerId, platform: plan.platform, records });
+        answered = results.map(contactOutcomeOf);
+        while (answered.length < records.length) answered.push(contactOutcomeOf(undefined));
+      } catch (error) {
+        if (error instanceof SdkNotAvailableError) {
+          batching = false;
+          return single.send(rows);
+        }
+        answered = records.map(() => failureOutcomeOf(error));
+      }
+      let next = 0;
+      return refusedFirst.map((outcome) => outcome ?? answered[next++] ?? contactOutcomeOf(undefined));
+    },
+  };
+};
+
+// How an import's rows are sent: contacts on a CRM many to a call, everything else one.
+const importSenderFor = (appnigma: ImportClient, plan: RowPlan): RowsSender => {
+  const sendRow = rowSenderFor(appnigma, plan);
+  return plan.target.kind === "crm" && plan.target.object === "contact" ? contactsInBatches(appnigma, plan, sendRow) : oneRowAtATime(sendRow);
+};
+
+export { columnProblemOf, CRM_IMPORT_COLUMNS, importableObjectsOf, importSenderFor, oneRowAtATime, rowSenderFor };
