@@ -47,6 +47,7 @@ https address.
 | 8. Keep a copy of their records | Recent changes on each integration's page, kept fresh by a background job | [`jobs/record-sync.ts`](server/src/jobs/record-sync.ts) |
 | 9. Look after workspaces | Admin → Workspaces: every connection, a self-serve link for one workspace, and removing a workspace that left | [`features/admin.ts`](server/src/features/admin.ts) |
 | 10. Your own functions | Admin → Functions and Developer guide | [`features/admin.ts`](server/src/features/admin.ts) |
+| 11. Import a CSV | The Import page: pick a connected integration and what each row makes, upload a CSV of up to a million rows, and watch rows sent, failed and left; stop it at any time, and download the failed rows with each one's error code | [`features/imports.ts`](server/src/features/imports.ts), [`jobs/csv-import.ts`](server/src/jobs/csv-import.ts) |
 | Handle every failure | A clear message instead of a crash | [`errors.ts`](server/src/errors.ts) |
 
 ### Every SDK call, and where it is used
@@ -58,8 +59,8 @@ https address.
 | `connections.createLink`, `connections.connect` | Connect: by a link to the platform, or from your own form (the SDK encrypts what was typed) | `features/integrations.ts` |
 | `connections.get`, `connections.disconnect` | Connection status and Disconnect | `features/integrations.ts` |
 | `connections.list`, `endCustomers.delete` | Admin → Workspaces, and the background job finding connected accounts | `features/admin.ts`, `jobs/record-sync.ts` |
-| `crm.contacts.*`, `crm.companies.*`, `crm.deals.*` (`list`, `get`, `create`, `update`) | Customers page and its record panel | `features/customers.ts` |
-| `request` | Which account they connected, from the platform's own API | `features/integrations.ts` |
+| `crm.contacts.*`, `crm.companies.*`, `crm.deals.*` (`list`, `get`, `create`, `update`) | Customers page and its record panel; `create` for each row of an import to a CRM | `features/customers.ts`, `jobs/import-records.ts` |
+| `request` | Which account they connected, from the platform's own API; each row of an import to any other platform | `features/integrations.ts`, `jobs/import-records.ts` |
 | `actions.list`, `actions.run` | An integration's Actions tab, and the Calls page | `features/actions.ts`, `features/calls.ts` |
 | `logic.list`, `get`, `create`, `edit`, `update`, `check`, `test`, `goLive`, `goLiveStatus`, `switchOn`, `switchOff`, `runs`, `discard` | Custom logic on each integration's page | `features/custom-logic.ts` |
 | `portal.createLink` | Admin → Workspaces: a self-serve link for one workspace | `features/admin.ts` |
@@ -118,13 +119,15 @@ server/src/
   appnigma.ts            the one SDK client
   features/              one file per feature: its routes and SDK calls together
   jobs/record-sync.ts    the background job that keeps the record copy fresh
+  jobs/csv-import.ts     the import job: a CSV's rows sent a few at a time
+  constants/             the import's limits, such as how many rows are sent at once
   errors.ts              every failure, in plain words
   session.ts             the sign-in stand-in
   env.ts  inputs.ts  types.ts  under-the-hood.ts  server.ts
-server/test/             the check that every SDK call is used
+server/test/             the check that every SDK call is used, and the import job's checks
 web/src/
   pages/                 Home, Customers, Integrations, one integration (with
-                         its actions and custom logic), Calls, Admin
+                         its actions and custom logic), Import, Calls, Admin
   components/            layout, actions, custom logic, Under the hood panel, Admin tabs
 docs/                    one page per flow
 ```
@@ -137,6 +140,7 @@ docs/                    one page per flow
 4. One account in a platform (one HubSpot portal, say) can be connected by one of your customers at a time. A second customer connecting the same account is refused, so each customer's data stays their own.
 5. To receive events, add a webhook in Admin → Webhooks and alerts with an https address that reaches `/webhooks/appnigma` on this server. Its secret is shown once: put it in `APPNIGMA_WEBHOOK_SECRET` so the receiver can check signatures after a restart.
 6. The record copy, the webhook inbox and the webhook secret live in memory here so the sample needs no database. Keep them in your own database and secret store.
+7. An import keeps its upload and its failed rows in the server's temp folder, and how it is going in memory, one import per workspace. A restart ends it and clears the folder. Keep imports in your own queue and file store so one carries on after a restart.
 
 The **Under the hood** panel and `under-the-hood.ts` are only there to show
 the calls; you can delete both.

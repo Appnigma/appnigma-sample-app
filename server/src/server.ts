@@ -8,8 +8,10 @@ import { appRouter } from "./features/app.js";
 import { callsRouter } from "./features/calls.js";
 import { customersRouter } from "./features/customers.js";
 import { customLogicRouter } from "./features/custom-logic.js";
+import { importsRouter } from "./features/imports.js";
 import { integrationsRouter } from "./features/integrations.js";
 import { notificationsRouter, WEBHOOK_RECEIVER_PATH, webhookReceiverRouter } from "./features/webhooks.js";
+import { clearImportFiles } from "./jobs/csv-import.js";
 import { startRecordSync } from "./jobs/record-sync.js";
 import { withSession } from "./session.js";
 import { underTheHoodRouter } from "./under-the-hood.js";
@@ -33,6 +35,7 @@ app.use("/api/integrations/:platform/logic", customLogicRouter);
 app.use("/api/integrations/:platform/actions", actionsRouter);
 app.use("/api/integrations", integrationsRouter);
 app.use("/api/customers", customersRouter);
+app.use("/api/imports", importsRouter);
 app.use("/api/calls", callsRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/admin", notificationsRouter);
@@ -51,6 +54,9 @@ if (existsSync(indexFile)) {
     response.sendFile(indexFile);
   });
 }
+
+// Uploads and failed rows an earlier run left behind are of no use now.
+await clearImportFiles();
 
 app.listen(env.port, () => {
   console.log(`Sample app on ${env.publicUrl} (port ${env.port})`);

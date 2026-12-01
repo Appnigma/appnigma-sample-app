@@ -204,4 +204,4 @@ integrationsRouter.post(
   }),
 );
 
-export { connectedCrmsOf, integrationsRouter, isPlatformOn, listIntegrations };
+export { connectedCrmsOf, connectionOf, integrationsRouter, isPlatformOn, listIntegrations };

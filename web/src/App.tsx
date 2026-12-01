@@ -5,6 +5,7 @@ import { AdminPage } from "./pages/AdminPage";
 import { CallsPage } from "./pages/CallsPage";
 import { CustomersPage } from "./pages/CustomersPage";
 import { HomePage } from "./pages/HomePage";
+import { ImportPage } from "./pages/ImportPage";
 import { IntegrationPage } from "./pages/IntegrationPage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { SignInPage } from "./pages/SignInPage";
@@ -18,6 +19,7 @@ const router = createBrowserRouter([
       { path: "customers", element: <CustomersPage /> },
       { path: "integrations", element: <IntegrationsPage /> },
       { path: "integrations/:platform", element: <IntegrationPage /> },
+      { path: "import", element: <ImportPage /> },
       { path: "calls", element: <CallsPage /> },
       { path: "admin", element: <AdminPage /> },
       { path: "*", element: <Navigate to="/" replace /> },

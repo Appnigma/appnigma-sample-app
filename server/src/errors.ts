@@ -14,6 +14,7 @@ import {
   SdkWebhookSignatureError,
 } from "@appnigma/sdk";
 import type { SdkErrorCode } from "@appnigma/sdk";
+import { CsvError } from "csv-parse";
 import type { Request, RequestHandler, Response } from "express";
 import { ZodError } from "zod";
 import { currentEndCustomerId, SignInRequiredError } from "./session.js";
@@ -83,6 +84,8 @@ const statusOf = (error: SdkError, fallback: number): number => (error.status !=
 const errorAnswerOf = (error: unknown): ErrorAnswer => {
   if (error instanceof ZodError) return answer(400, error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; "));
   if (error instanceof SignInRequiredError) return answer(401, error.message);
+  // An uploaded CSV that isn't one: the parser's words name the line.
+  if (error instanceof CsvError) return answer(400, `This file can't be read: ${error.message}. Fix it and upload it again.`, { code: error.code });
   if (error instanceof SdkWebhookSignatureError) return answer(400, "The signature did not check out.", { code: error.code }, `Refused a webhook: ${error.reason}`);
   // A key that is missing, unknown or cancelled is this app's setup, not the user's doing.
   if (error instanceof SdkAuthError && error.status !== 403) {

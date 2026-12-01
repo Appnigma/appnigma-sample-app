@@ -36,4 +36,23 @@ const wordsOf = (name: string): string => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-export { compactMoney, greetingOf, isRecent, money, timeAgo, wordsOf };
+const countOf = (value: number): string => new Intl.NumberFormat("en-US").format(value);
+
+const FILE_SIZE_UNITS = ["bytes", "KB", "MB", "GB"];
+
+const fileSizeOf = (bytes: number): string => {
+  const unit = Math.min(Math.floor(Math.log(Math.max(bytes, 1)) / Math.log(1024)), FILE_SIZE_UNITS.length - 1);
+  const size = bytes / 1024 ** unit;
+  return `${unit === 0 ? size : size.toFixed(size < 10 ? 1 : 0)} ${FILE_SIZE_UNITS[unit]}`;
+};
+
+// A length of time as it reads on a clock: "45 s", "3 min 05 s", "1 h 02 min".
+const durationOf = (milliseconds: number): string => {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const twoDigits = (value: number): string => String(value).padStart(2, "0");
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ${twoDigits(seconds % 60)} s`;
+  return `${Math.floor(seconds / 3600)} h ${twoDigits(Math.floor((seconds % 3600) / 60))} min`;
+};
+
+export { compactMoney, countOf, durationOf, fileSizeOf, greetingOf, isRecent, money, timeAgo, wordsOf };

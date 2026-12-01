@@ -5,6 +5,7 @@ import type { RecordedCall, TranscriptPart } from "@server-types";
 import type { RecentChanges } from "@server-types";
 import type { CustomerOverview, CustomerRecord, RecordEdit, RecordKind } from "@server-types";
 import type { FunctionList, FunctionResult, FunctionRun } from "@server-types";
+import type { ImportChoice, ImportOptions, ImportProgress } from "@server-types";
 import type { AccountDetail, Integration, IntegrationAction, IntegrationDetail, IntegrationStatus } from "@server-types";
 import type { CreatedWebhook, EventLogPage, NotificationSettings } from "@server-types";
 import type { SdkCallRecord } from "@server-types";
@@ -25,14 +26,8 @@ class ApiError extends Error {
   }
 }
 
-// The browser only ever talks to this app's own server. The SDK key, and every
-// call to Appnigma, stay on the server.
-const request = async <Answer>(method: string, path: string, body?: object): Promise<Answer> => {
-  const response = await fetch(path, {
-    method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+// What this app's server answered, or the refusal it gave as an ApiError.
+const answerOf = async <Answer>(response: Response): Promise<Answer> => {
   if (!response.ok) {
     const isJson = response.headers.get("content-type")?.includes("application/json") ?? false;
     const failure: ApiErrorBody = isJson ? await response.json() : {};
@@ -41,6 +36,20 @@ const request = async <Answer>(method: string, path: string, body?: object): Pro
   const answer: Answer = await response.json();
   return answer;
 };
+
+// The browser only ever talks to this app's own server. The SDK key, and every
+// call to Appnigma, stay on the server.
+const request = async <Answer>(method: string, path: string, body?: object): Promise<Answer> =>
+  answerOf<Answer>(
+    await fetch(path, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    }),
+  );
+
+// A file goes as the whole body, as it is, so the server can write it to disk as it arrives.
+const upload = async <Answer>(path: string, file: File): Promise<Answer> => answerOf<Answer>(await fetch(path, { method: "POST", headers: { "Content-Type": "text/csv" }, body: file }));
 
 // One integration's custom logic, and one rule in it.
 const logicPath = (platform: string, name?: string): string =>
@@ -74,6 +83,12 @@ const api = {
   addContact: (input: { platform: string; firstName: string; lastName: string; email: string }) => request<{ contact: object }>("POST", "/api/customers/contacts", input),
   addCompany: (input: { platform: string; name: string; domain: string }) => request<{ company: object }>("POST", "/api/customers/companies", input),
   addDeal: (input: { platform: string; name: string; amount?: number; closeDate?: string; companyId?: string }) => request<{ deal: object }>("POST", "/api/customers/deals", input),
+  importOptions: () => request<ImportOptions>("GET", "/api/imports/options"),
+  currentImport: () => request<{ current: ImportProgress | null }>("GET", "/api/imports"),
+  startImport: (file: File, choice: ImportChoice) =>
+    upload<{ current: ImportProgress | null }>(`/api/imports${query({ platform: choice.platform, name: choice.name, object: choice.object, path: choice.path })}`, file),
+  stopImport: () => request<{ current: ImportProgress | null }>("POST", "/api/imports/stop"),
+  dismissImport: () => request<{ dismissed: boolean }>("DELETE", "/api/imports"),
   calls: () => request<{ calls: RecordedCall[] }>("GET", "/api/calls"),
   transcript: (callId: string) => request<{ transcript: TranscriptPart[] }>("GET", `/api/calls/${callId}/transcript`),
   customLogic: (platform: string) => request<CustomLogicList>("GET", logicPath(platform)),
