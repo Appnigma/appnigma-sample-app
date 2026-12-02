@@ -5,6 +5,7 @@ import type {
   ConnectionStatus,
   CrmCompany,
   CrmContact,
+  CrmContactInput,
   CrmDeal,
   DeleteEndCustomerOutput,
   EndCustomerEntry,
@@ -357,10 +358,17 @@ type FailedRowsFile = {
   downloadName: string;
 };
 
-// The SDK calls an import makes. The app's one client has them; so can anything standing in for it.
+// One contact's answer from createMany: the contact made, or its own error.
+type ContactWriteResult = { record: JsonObject } | { error: { code: string; message: string; details: JsonObject } };
+
+// createMany: up to a hundred contacts in one call, each answered on its own, in order.
+type ContactsWriter = (input: { endCustomerId: string; platform: string; records: CrmContactInput[] }) => Promise<{ results: ContactWriteResult[] }>;
+
+// The calls an import makes. The app's one client has them, with createMany
+// straight through the API; so can anything standing in for it.
 type ImportClient = {
   crm: {
-    contacts: Pick<SdkClient["crm"]["contacts"], "create" | "createMany">;
+    contacts: Pick<SdkClient["crm"]["contacts"], "create"> & { createMany: ContactsWriter };
     companies: Pick<SdkClient["crm"]["companies"], "create">;
     deals: Pick<SdkClient["crm"]["deals"], "create">;
   };
@@ -400,6 +408,17 @@ type ImportJob = NewImport & {
 };
 
 export type {
+  AccountDetail,
+  ActionField,
+  ActionFieldType,
+  ActionResult,
+  AppInfo,
+  ContactsWriter,
+  ContactWriteResult,
+  CreatedWebhook,
+  CrmData,
+  CustomerOverview,
+  CustomerRecord,
   CustomLogicDetail,
   CustomLogicDraft,
   CustomLogicGoLive,
@@ -407,18 +426,6 @@ export type {
   CustomLogicList,
   CustomLogicRuns,
   CustomLogicSwitch,
-  LogicStage,
-  LogicTest,
-  NewCustomLogic,
-  AccountDetail,
-  ActionField,
-  ActionFieldType,
-  ActionResult,
-  AppInfo,
-  CreatedWebhook,
-  CrmData,
-  CustomerOverview,
-  CustomerRecord,
   EventLogPage,
   FailedRowsFile,
   FailedRowsWriter,
@@ -438,6 +445,9 @@ export type {
   IntegrationAction,
   IntegrationDetail,
   IntegrationStatus,
+  LogicStage,
+  LogicTest,
+  NewCustomLogic,
   NewImport,
   NotificationSettings,
   NumberedRow,

@@ -3,12 +3,12 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { SdkInputError, SdkNotAvailableError, SdkNotFoundError, SdkPlatformRefusedError, SdkRateLimitError } from "@appnigma/sdk";
-import type { CrmCompany, CrmContact, CrmContactInput, CrmCreateManyResult, CrmDeal, PlatformRequestInput, PlatformRequestOutput } from "@appnigma/sdk";
+import type { CrmCompany, CrmContact, CrmContactInput, CrmDeal, PlatformRequestInput, PlatformRequestOutput } from "@appnigma/sdk";
 import { CsvError } from "csv-parse";
 import { dismissImport, failedRowsOf, importProgressOf, releaseImport, reserveImport, runImport, stopImport } from "../src/jobs/csv-import.js";
 import { headerOf, withRows } from "../src/jobs/csv-rows.js";
 import { columnProblemOf, importSenderFor, oneRowAtATime, rowSenderFor } from "../src/jobs/import-records.js";
-import type { ImportClient, ImportJob, ImportProgress, ImportTarget, RowsSender } from "../src/types.js";
+import type { ContactWriteResult, ImportClient, ImportJob, ImportProgress, ImportTarget, RowsSender } from "../src/types.js";
 
 // The import job, with the SDK answered here instead of by Appnigma: every
 // call is made on the client below, and nothing leaves this machine.
@@ -94,7 +94,7 @@ const senderFor = (client: ImportClient, endCustomerId: string, columns: string[
   oneRowAtATime(rowSenderFor(client, { endCustomerId, platform: "hubspot", target, columns }));
 
 // A client whose createMany answers each call with the function given, and counts the calls.
-const batchClientAnswering = (answerFor: (records: CrmContactInput[], call: number) => CrmCreateManyResult<CrmContact>[]): { client: ImportClient; calls: CrmContactInput[][] } => {
+const batchClientAnswering = (answerFor: (records: CrmContactInput[], call: number) => ContactWriteResult[]): { client: ImportClient; calls: CrmContactInput[][] } => {
   const calls: CrmContactInput[][] = [];
   const client = clientAnswering(async () => undefined);
   client.crm.contacts.createMany = async (input) => {

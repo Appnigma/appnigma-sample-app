@@ -56,8 +56,15 @@ const REFUSAL_EXCERPT_LENGTH = 300;
 // Keys a column can't name in a request body, since they would reach the body's prototype.
 const RESERVED_BODY_KEYS = ["__proto__", "constructor", "prototype"];
 
+// createMany, called straight through the Appnigma API until the SDK has it,
+// at the address the SDK itself uses.
+const CREATE_MANY_PATH = "/sdk/v1/crm/contacts/createMany";
+const DEFAULT_API_URL = "https://engine.appnigma.ai";
+
 export {
   CONTACT_BATCH_SIZE,
+  CREATE_MANY_PATH,
+  DEFAULT_API_URL,
   NOT_SENT_RETRY_MS,
   CSV_READ_OPTIONS,
   ERROR_CODE_COLUMN,

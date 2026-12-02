@@ -1,5 +1,5 @@
 import { SDK_OBJECTS, SdkError, SdkNotAvailableError, SdkNotFoundError, SdkRateLimitError } from "@appnigma/sdk";
-import type { CrmContact, CrmCreateManyResult, JsonObject, JsonValue, PlatformCoverage, PlatformRequestOutput, SdkObject } from "@appnigma/sdk";
+import type { JsonObject, JsonValue, PlatformCoverage, PlatformRequestOutput, SdkObject } from "@appnigma/sdk";
 import { z, ZodError } from "zod";
 import {
   CONTACT_BATCH_SIZE,
@@ -12,7 +12,7 @@ import {
   TOO_MANY_REQUESTS_STATUS,
 } from "../constants/imports.js";
 import { errorAnswerOf } from "../errors.js";
-import type { ImportClient, ImportTarget, RowOutcome, RowPlan, RowSender, RowsSender, SentRow } from "../types.js";
+import type { ContactWriteResult, ImportClient, ImportTarget, RowOutcome, RowPlan, RowSender, RowsSender, SentRow } from "../types.js";
 
 // What one CSV row becomes, and the one SDK call that sends it. Each column
 // is a field of the object, by the field's own name; an empty cell leaves
@@ -214,7 +214,7 @@ const oneRowAtATime = (sendRow: RowSender): RowsSender => ({
 
 // What createMany answered for one row: made, asked to wait, never sent for
 // lack of time (sent again shortly), or refused for its own reason.
-const contactOutcomeOf = (result: CrmCreateManyResult<CrmContact> | undefined): RowOutcome => {
+const contactOutcomeOf = (result: ContactWriteResult | undefined): RowOutcome => {
   if (!result) return { kind: "refused", code: "INTERNAL_ERROR", message: "The call answered without this row." };
   if ("record" in result) return SENT;
   const { code, message, details } = result.error;
