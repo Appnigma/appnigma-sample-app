@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
-import { SdkInputError, SdkNotAvailableError, SdkPlatformRefusedError, SdkRateLimitError } from "@appnigma/sdk";
+import { SdkInputError, SdkNotAvailableError, SdkNotFoundError, SdkPlatformRefusedError, SdkRateLimitError } from "@appnigma/sdk";
 import type { CrmCompany, CrmContact, CrmContactInput, CrmCreateManyResult, CrmDeal, PlatformRequestInput, PlatformRequestOutput } from "@appnigma/sdk";
 import { CsvError } from "csv-parse";
 import { dismissImport, failedRowsOf, importProgressOf, releaseImport, reserveImport, runImport, stopImport } from "../src/jobs/csv-import.js";
@@ -413,6 +413,21 @@ test("a CRM that can't take many contacts at once gets them one per call", async
   });
 
   const { progress } = await importFile("NoBatches", csvOf([CONTACT_COLUMNS, ...contactRows(30)]), CONTACT_COLUMNS, batchSenderFor(client, "NoBatches"), 2);
+
+  assert.equal(creates, 30);
+  assert.equal(progress.sentRows, 30);
+});
+
+test("an Appnigma API from before createMany, with no such route, gets contacts one per call", async () => {
+  let creates = 0;
+  const client = clientAnswering(async () => {
+    creates += 1;
+  });
+  client.crm.contacts.createMany = async () => {
+    throw new SdkNotFoundError({ code: "INTERNAL_ERROR", message: "The Appnigma API answered 404", status: 404 });
+  };
+
+  const { progress } = await importFile("OlderApi", csvOf([CONTACT_COLUMNS, ...contactRows(30)]), CONTACT_COLUMNS, batchSenderFor(client, "OlderApi"), 2);
 
   assert.equal(creates, 30);
   assert.equal(progress.sentRows, 30);

@@ -1,4 +1,4 @@
-import { SDK_OBJECTS, SdkError, SdkNotAvailableError, SdkRateLimitError } from "@appnigma/sdk";
+import { SDK_OBJECTS, SdkError, SdkNotAvailableError, SdkNotFoundError, SdkRateLimitError } from "@appnigma/sdk";
 import type { CrmContact, CrmCreateManyResult, JsonObject, JsonValue, PlatformCoverage, PlatformRequestOutput, SdkObject } from "@appnigma/sdk";
 import { z, ZodError } from "zod";
 import {
@@ -228,8 +228,9 @@ const contactOutcomeOf = (result: CrmCreateManyResult<CrmContact> | undefined): 
 
 // CRM contacts go up to CONTACT_BATCH_SIZE to one createMany call, each row
 // answered on its own. A row that isn't a contact is refused before the call;
-// the rest still go. A CRM that can't take many at once says so, and from
-// then on this import sends one contact per call.
+// the rest still go. A CRM that can't take many at once says so, as does an
+// Appnigma API from before createMany (it has no such route), and from then on
+// this import sends one contact per call.
 const contactsInBatches = (appnigma: ImportClient, plan: RowPlan, sendRow: RowSender): RowsSender => {
   let batching = true;
   const single = oneRowAtATime(sendRow);
@@ -247,7 +248,7 @@ const contactsInBatches = (appnigma: ImportClient, plan: RowPlan, sendRow: RowSe
         answered = results.map(contactOutcomeOf);
         while (answered.length < records.length) answered.push(contactOutcomeOf(undefined));
       } catch (error) {
-        if (error instanceof SdkNotAvailableError) {
+        if (error instanceof SdkNotAvailableError || error instanceof SdkNotFoundError) {
           batching = false;
           return single.send(rows);
         }
