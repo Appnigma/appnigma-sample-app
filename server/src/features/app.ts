@@ -3,7 +3,7 @@ import { z } from "zod";
 import { appnigma } from "../appnigma.js";
 import { env } from "../env.js";
 import { errorAnswerOf, route } from "../errors.js";
-import { ACCOUNT_COOKIE, ACCOUNTS, COOKIE_MAX_AGE_MS, currentEndCustomerId } from "../session.js";
+import { ACCOUNT_COOKIE, ACCOUNTS, COOKIE_MAX_AGE_MS, currentEndCustomerId, WORKSPACES } from "../session.js";
 import type { AppInfo, FeaturesOn } from "../types.js";
 import { CALL_PLATFORM } from "./calls.js";
 import { isPlatformOn } from "./integrations.js";
@@ -33,7 +33,7 @@ appRouter.get(
     const info: AppInfo = {
       productName: env.productName,
       brandColor: env.brandColor,
-      accounts: ACCOUNTS,
+      workspaces: WORKSPACES,
       signedInAs: currentEndCustomerId(),
       callsAvailable: calls.status === "fulfilled" ? calls.value : false,
       features: features.status === "fulfilled" ? features.value : FEATURES_OFF,
