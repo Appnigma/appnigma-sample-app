@@ -10,6 +10,7 @@ import {
   Repeat,
   Search,
   Settings,
+  Upload,
   Users,
 } from "lucide-react";
 import { useState } from "react";
@@ -39,6 +40,13 @@ const NAV = [
     label: "Integrations",
     end: false,
     icon: Blocks,
+    needsCalls: false,
+  },
+  {
+    to: "/import",
+    label: "Import",
+    end: false,
+    icon: Upload,
     needsCalls: false,
   },
   { to: "/calls", label: "Calls", end: false, icon: Phone, needsCalls: true },

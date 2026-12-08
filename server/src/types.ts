@@ -17,6 +17,7 @@ import type {
   PlatformCoverage,
   PlatformSupport,
   RunOutput,
+  SdkClient,
   SdkObject,
   SyncHealth,
   SyncSettings,
@@ -272,6 +273,130 @@ type FunctionRun = {
 
 type FunctionResult = RunOutput;
 
+// Import: a CSV's rows, each sent to one connected integration with one SDK call
+
+// Where each row goes: a CRM object, made with crm.<object>.create, or a path
+// on the platform's own API, sent each row with request().
+type ImportTarget = { kind: "crm"; object: SdkObject } | { kind: "request"; path: string };
+
+type ImportState = "uploading" | "counting" | "sending" | "stopping" | "done" | "stopped" | "failed";
+
+// What the page asks for: the integration, where its rows go, and the file's name.
+type ImportChoice = {
+  platform: string;
+  name: string;
+  object?: SdkObject;
+  path?: string;
+};
+
+type ImportProgress = {
+  platform: string;
+  platformLabel: string;
+  target: ImportTarget;
+  fileName: string;
+  state: ImportState;
+  // Uploading, counting, sending or stopping: it can be stopped, not cleared.
+  running: boolean;
+  // Null until every row of the file has been counted.
+  totalRows: number | null;
+  sentRows: number;
+  failedRows: number;
+  leftRows: number | null;
+  rowsPerMinute: number | null;
+  // While the platform has asked to slow down: when sending starts again.
+  waitingUntil: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  // Why the import could not finish, in plain words.
+  problem: string | null;
+};
+
+// A connected integration rows can go to, with the CRM objects it can make.
+// With none, each row goes to a path on its own API instead.
+type ImportDestination = {
+  platform: string;
+  label: string;
+  logoUrl: string | null;
+  objects: SdkObject[];
+};
+
+type ImportOptions = {
+  destinations: ImportDestination[];
+  // The columns a CSV can have for each CRM object: its field names.
+  columns: Record<SdkObject, string[]>;
+  maxRows: number;
+  maxBytes: number;
+};
+
+// The import job's own shapes, used only on the server
+
+type SentRow = { kind: "sent" };
+
+type RefusedRow = { kind: "refused"; code: string; message: string };
+
+// What one row's SDK call came to: made, refused, or asked to wait and send again.
+type RowOutcome = SentRow | RefusedRow | { kind: "wait"; milliseconds: number };
+
+type RowSender = (cells: string[]) => Promise<RowOutcome>;
+
+// A row as read from the file: its place after the header, and its cells in column order.
+type NumberedRow = { number: number; cells: string[] };
+
+// The next row of the file, or null once there are none left.
+type RowReader = () => Promise<NumberedRow | null>;
+
+type FailedRowsWriter = {
+  add: (row: NumberedRow, refusal: RefusedRow) => Promise<void>;
+  close: () => Promise<void>;
+};
+
+type FailedRowsFile = {
+  path: string;
+  downloadName: string;
+};
+
+// The SDK calls an import makes. The app's one client has them; so can anything standing in for it.
+type ImportClient = {
+  crm: {
+    contacts: Pick<SdkClient["crm"]["contacts"], "create">;
+    companies: Pick<SdkClient["crm"]["companies"], "create">;
+    deals: Pick<SdkClient["crm"]["deals"], "create">;
+  };
+  request: SdkClient["request"];
+};
+
+// What every row of one import is sent with.
+type RowPlan = {
+  endCustomerId: string;
+  platform: string;
+  target: ImportTarget;
+  columns: string[];
+};
+
+type NewImport = {
+  endCustomerId: string;
+  platform: string;
+  platformLabel: string;
+  target: ImportTarget;
+  fileName: string;
+};
+
+type ImportJob = NewImport & {
+  uploadPath: string;
+  failedRowsPath: string;
+  state: ImportState;
+  totalRows: number | null;
+  sentRows: number;
+  failedRows: number;
+  startedAt: number;
+  sendingStartedAt: number | null;
+  finishedAt: number | null;
+  // Every sender holds off until this time after a rate-limit answer.
+  pausedUntil: number;
+  problem: string | null;
+  stop: AbortController;
+};
+
 export type {
   CustomLogicDetail,
   CustomLogicDraft,
@@ -293,22 +418,40 @@ export type {
   CustomerOverview,
   CustomerRecord,
   EventLogPage,
+  FailedRowsFile,
+  FailedRowsWriter,
   FeaturesOn,
   FunctionList,
   FunctionResult,
   FunctionRun,
+  ImportChoice,
+  ImportClient,
+  ImportDestination,
+  ImportJob,
+  ImportOptions,
+  ImportProgress,
+  ImportState,
+  ImportTarget,
   Integration,
   IntegrationAction,
   IntegrationDetail,
   IntegrationStatus,
+  NewImport,
   NotificationSettings,
+  NumberedRow,
   ReceivedEvent,
   RecentChange,
   RecentChanges,
   RecordedCall,
   RecordEdit,
   RecordKind,
+  RefusedRow,
+  RowOutcome,
+  RowPlan,
+  RowReader,
+  RowSender,
   SdkCallRecord,
+  SentRow,
   TranscriptPart,
   Workspace,
   WorkspacePage,

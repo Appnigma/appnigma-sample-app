@@ -104,6 +104,12 @@ type MappingPreviewGroup = {
   pairs: { yours: string; theirs: string }[];
 };
 
+// One figure on an import's card, such as how many rows are left.
+type ImportFigure = {
+  label: string;
+  value: string;
+};
+
 export type {
   ActionOutputView,
   AddKind,
@@ -112,6 +118,7 @@ export type {
   AppContextValue,
   ChecklistItem,
   Choice,
+  ImportFigure,
   IntegrationTab,
   IntegrationTabEntry,
   MappingPreviewGroup,

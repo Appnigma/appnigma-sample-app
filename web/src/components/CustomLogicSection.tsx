@@ -9,19 +9,10 @@ import { timeAgo } from "../lib/format";
 import type { PageMessage } from "../types/ui.types";
 import { Notice } from "./Notice";
 import { Segmented } from "./Segmented";
+import { TonePill } from "./TonePill";
 import { ViewCode } from "./ViewCode";
 
-const PILL_TONES = {
-  good: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
-  waiting: "bg-amber-50 text-amber-800 ring-amber-600/20",
-  bad: "bg-rose-50 text-rose-700 ring-rose-600/20",
-  quiet: "bg-slate-50 text-slate-600 ring-slate-500/20",
-};
-
-const StagePill = ({ stage }: { stage: LogicStage }) => {
-  const plain = LOGIC_STAGES[stage];
-  return <span className={`inline-flex shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${PILL_TONES[plain.tone]}`}>{plain.label}</span>;
-};
+const StagePill = ({ stage }: { stage: LogicStage }) => <TonePill status={LOGIC_STAGES[stage]} />;
 
 // Writing it → Testing on sample data → Ready to go live → Live, with where it is now marked.
 const Steps = ({ stage }: { stage: LogicStage }) => {
