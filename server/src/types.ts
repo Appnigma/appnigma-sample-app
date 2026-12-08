@@ -31,10 +31,16 @@ type FeaturesOn = {
   sync: boolean;
 };
 
+// One of the stand-in companies you can sign in as: one of your customers.
+type Workspace = {
+  name: string;
+  description: string;
+};
+
 type AppInfo = {
   productName: string;
   brandColor: string;
-  accounts: string[];
+  workspaces: Workspace[];
   signedInAs: string | null;
   callsAvailable: boolean;
   features: FeaturesOn;
@@ -304,6 +310,7 @@ export type {
   RecordKind,
   SdkCallRecord,
   TranscriptPart,
+  Workspace,
   WorkspacePage,
   WorkspaceRemoval,
 };

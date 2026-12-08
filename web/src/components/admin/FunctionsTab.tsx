@@ -73,9 +73,9 @@ const FunctionsTab = () => {
           <label className="block">
             <span className="font-medium">For workspace</span>
             <select className="input mt-1" value={workspace} onChange={(event) => setWorkspace(event.target.value)}>
-              {app.accounts.map((account) => (
-                <option key={account} value={account}>
-                  {account}
+              {app.workspaces.map((option) => (
+                <option key={option.name} value={option.name}>
+                  {option.name}
                 </option>
               ))}
             </select>

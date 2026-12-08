@@ -25,7 +25,10 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:4701 and sign in as one of the sample workspaces.
+Open http://localhost:4701 and sign in as one of the sample workspaces. Each
+workspace is one of your customers, with its own connections: start with
+Brightline Legal, and use Cobalt Freight to see that one customer's records
+never show in another's.
 
 Connecting a platform sends your customer to the platform and back to
 `PUBLIC_URL`. Appnigma only sends people back to an https address, so on your

@@ -57,19 +57,19 @@ const SignInPage = () => {
               <span className="text-lg font-semibold">{app.productName}</span>
             </div>
             <h2 className="mt-8 text-2xl font-semibold tracking-tight lg:mt-0">Sign in to your workspace</h2>
-            <p className="mt-2 text-slate-500">Choose the company you work for.</p>
+            <p className="mt-2 text-slate-500">Each workspace is one of your customers, with its own connections. Pick one to act as them.</p>
             <ul className="mt-8 space-y-2.5">
-              {app.accounts.map((account) => (
-                <li key={account}>
+              {app.workspaces.map((workspace) => (
+                <li key={workspace.name}>
                   <button
                     type="button"
-                    onClick={() => void signIn(account)}
+                    onClick={() => void signIn(workspace.name)}
                     className="group flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3.5 text-left shadow-sm transition hover:border-brand/50 hover:shadow-md"
                   >
-                    <Avatar name={account} />
+                    <Avatar name={workspace.name} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold">{account}</span>
-                      <span className="block text-xs text-slate-500">Workspace</span>
+                      <span className="block truncate font-semibold">{workspace.name}</span>
+                      <span className="block text-xs text-slate-500">{workspace.description}</span>
                     </span>
                     <ArrowRight className="h-4 w-4 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-brand" />
                   </button>
